@@ -93,7 +93,7 @@ d:\PersonalOS\
 │   │   │   ├── sanitize.ts         # Rich-text HTML sanitization (DOMPurify / isomorphic)
 │   │   │   └── upload.ts           # MIME type (no SVG) & file size validation
 │   │   └── validation/             # Shared Zod schemas for forms & Server Actions
-│   └── middleware.ts               # Refreshes Supabase session; protects /admin/* & /preview/*
+│   ├── proxy.ts                    # Next.js 16 network boundary: refreshes Supabase session; protects /admin/* & /preview/*
 └── tests/                          # Unit & integration tests (Vitest / Playwright)
 ```
 
@@ -123,12 +123,12 @@ PersonalOS separates **content collections** from **configuration/layout singlet
 
 | Route Group | Rendering Mode | Supabase Client | Caching / Revalidation |
 | :--- | :--- | :--- | :--- |
-| `/(public)/*` | Server Components (ISR / Data Cache) | `createPublicClient()` (`anon` key, no cookies) | Cached via `unstable_cache` with tags (`portfolio:published`, `projects`, `blog`) + fallback `revalidate = 3600`. Admin publish actions call `revalidateTag(...)`. |
+| `/(public)/*` | Server Components (`'use cache'` + `cacheTag`) | `createPublicClient()` (`publishable` key, no cookies) | Cached via `'use cache'` + `cacheTag('portfolio:published', 'projects', 'blog')`. Admin publish/save actions call `revalidateTag(...)`. |
 | `/(preview)/*` | Dynamic SSR (`force-dynamic`) | `createServerClient()` (authenticated admin cookies) | Never cached. Reads `stage = 'draft'` and `status IN ('draft', 'published')`. |
 | `/admin/*` | Dynamic SSR (`force-dynamic`) | `createServerClient()` (authenticated admin cookies) | Never cached. Every page and Server Action calls `requireAdmin()`. |
-| `/api/contact`, `/api/analytics` | Dynamic Route Handlers | `createAdminClient()` (`service_role`, server-only) | No cache. Validates with Zod + rate-limits by IP before inserting. |
+| `/api/contact`, `/api/analytics` | Dynamic Route Handlers | `createAdminClient()` (`SUPABASE_SECRET_KEY`, server-only) | No cache. Validates with Zod + rate-limits by IP before inserting. |
 
-**Key Rule:** Public reads never use `service_role`. Using the `anon` client for public reads ensures PostgreSQL RLS acts as an independent security boundary even if a query forgets a `.eq('status', 'published')` filter.
+**Key Rule:** Public reads never use `SUPABASE_SECRET_KEY`. Using the publishable (`anon`) client for public reads ensures PostgreSQL RLS acts as an independent security boundary even if a query forgets a `.eq('status', 'published')` filter.
 
 ---
 
@@ -174,7 +174,7 @@ PersonalOS separates **content collections** from **configuration/layout singlet
 Request to /admin/* or /preview/*
   │
   ▼
-src/middleware.ts
+src/proxy.ts (Next.js 16 network boundary, formerly middleware.ts)
   ├─ Refreshes Supabase Auth session cookie
   ├─ Unauthenticated on /admin/* (except /admin/login) or /preview/* ──► Redirect /admin/login
   │

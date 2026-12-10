@@ -10,7 +10,7 @@
 - Initialize Next.js (App Router, TypeScript `strict: true`), Tailwind CSS, shadcn/ui, Lucide React, and Motion.
 - Check current official docs for Next.js (middleware vs. `proxy.ts`, caching APIs such as `use cache` / `revalidateTag`) and Supabase (current publishable/secret key naming vs. legacy anon/service_role), and update `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, and `docs/ROADMAP.md` if they differ.
 - Configure ESLint, TypeScript checks, test runner (Vitest), and `npm run build` scripts.
-- Create Supabase project and configure environment variables (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `HASH_SECRET_SALT`, and shared rate-limit store credentials if using Upstash Redis).
+- Create Supabase project and configure environment variables (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `HASH_SECRET_SALT`, and shared rate-limit store credentials if using Upstash Redis).
 - Establish the base folder structure (`src/app`, `src/components`, `src/lib`) and `/api/health` route.
 - **Deploy a skeleton application to Vercel** connected to the GitHub repository.
 
@@ -18,7 +18,7 @@
 - [ ] Official Next.js and Supabase docs are verified and any API/naming differences are reflected in `docs/`.
 - [ ] `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` pass cleanly locally.
 - [ ] Skeleton app is live on a Vercel URL and `/api/health` returns `200 OK`.
-- [ ] `SUPABASE_SERVICE_ROLE_KEY` is never exposed to client bundles or committed to Git.
+- [ ] `SUPABASE_SECRET_KEY` is never exposed to client bundles or committed to Git.
 
 ---
 
@@ -28,7 +28,7 @@
 - Author SQL migrations in `supabase/migrations/` for all 21 tables defined in `docs/SCHEMA.md` (including `admins`, `project_media`, `currently_exploring`, and draft/published `status` & `stage` columns).
 - Enable RLS on every table in the same migration that creates it, and implement `public.is_admin()`.
 - Create atomic publish RPC functions (`publish_site_config`, `publish_site_sections`, etc.) and seed initial `draft`/`published` singleton rows (`profiles`, `site_settings`, `themes`, `site_sections`).
-- Configure Supabase Auth (disable public signups), seed owner in `admins`, implement `src/middleware.ts`, `/admin/login`, and `requireAdmin()`.
+- Configure Supabase Auth (disable public signups), seed owner in `admins`, implement `src/proxy.ts`, `/admin/login`, and `requireAdmin()`.
 - Configure `portfolio-public` (published media only) and `portfolio-private` (draft media, resumes, certificates; signed URLs only) Supabase Storage buckets with MIME type (no `image/svg+xml`) & 5 MB size limits and RLS policies.
 - Generate `src/lib/supabase/types.ts` and build the typed data layer (`src/lib/db/`).
 
@@ -49,7 +49,7 @@
 - Implement `/projects/[slug]` detail page with `project_media` gallery, objectives, challenges, outcomes, features, and links.
 - Implement validated & shared-store rate-limited `POST /api/contact` (with honeypot) and `POST /api/analytics` (no public reads, secret-salt `ip_hash` and `session_hash`).
 - Apply published `site_settings` and default `themes` CSS variables in `/(public)/layout.tsx`.
-- Configure `unstable_cache` / `revalidateTag('portfolio:published')` for public reads.
+- Configure `'use cache'` + `cacheTag('portfolio:published')` for public reads.
 
 ### Acceptance Criteria
 - [ ] Homepage renders dynamically from `site_sections` (`stage = 'published'`, `is_enabled = true`) via the Section Registry.
