@@ -6,7 +6,23 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const secretKey = process.env.SUPABASE_SECRET_KEY;
 
-const hasLiveSupabaseEnv = Boolean(supabaseUrl && publishableKey && secretKey);
+const missingEnvVars = [
+  !supabaseUrl && "NEXT_PUBLIC_SUPABASE_URL",
+  !publishableKey && "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+  !secretKey && "SUPABASE_SECRET_KEY",
+].filter(Boolean) as string[];
+
+const hasLiveSupabaseEnv = missingEnvVars.length === 0;
+const requireRlsTests =
+  Boolean(process.env.CI) || process.env.RUN_RLS_TESTS === "1";
+
+if (requireRlsTests && !hasLiveSupabaseEnv) {
+  throw new Error(
+    `[rls-policies.test.ts] Missing required Supabase env vars (${missingEnvVars.join(", ")}) while ${
+      process.env.CI ? "CI" : "RUN_RLS_TESTS=1"
+    } is set.`
+  );
+}
 
 describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
   let serviceClient: SupabaseClient<Database>;
@@ -21,6 +37,7 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
   let privateMediaId = "";
   let contactMessageId = "";
   let analyticsEventId = "";
+  let uploadedPrivatePath = "";
 
   const runId = `test-${Date.now()}`;
 
@@ -152,6 +169,11 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
         .from("projects")
         .delete()
         .eq("id", publishedProjectId);
+    }
+    if (uploadedPrivatePath) {
+      await serviceClient.storage
+        .from("portfolio-private")
+        .remove([uploadedPrivatePath]);
     }
     if (privateMediaId) {
       await serviceClient
@@ -337,6 +359,7 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
       .from("portfolio-private")
       .upload(privPath, pngBytes, { contentType: "image/png" });
     expect(adminUpload.error).toBeNull();
+    uploadedPrivatePath = privPath;
 
     // Non-admin cannot download from portfolio-private
     const nonAdminDownload = await nonAdminClient.storage
@@ -345,5 +368,6 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
     expect(nonAdminDownload.error).not.toBeNull();
 
     await adminClient.storage.from("portfolio-private").remove([privPath]);
+    uploadedPrivatePath = "";
   });
 });

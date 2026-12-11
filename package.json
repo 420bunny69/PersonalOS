@@ -8,7 +8,11 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:rls": "node -e \"process.exit(require('node:child_process').spawnSync('npx', ['vitest', 'run', 'tests/rls-policies.test.ts'], { stdio: 'inherit', shell: true, env: { ...process.env, RUN_RLS_TESTS: '1' } }).status ?? 1)\"",
+    "db:link": "supabase link",
+    "db:push": "supabase db push",
+    "db:types": "supabase gen types typescript --linked --schema public > src/lib/supabase/types.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

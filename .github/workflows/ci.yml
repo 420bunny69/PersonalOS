@@ -28,8 +28,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # RLS tests run locally with RUN_RLS_TESTS=1 until a dedicated test Supabase project exists.
       - name: Test
-        run: npm test
+        run: npx vitest run --exclude tests/rls-policies.test.ts
 
       - name: Build
         run: npm run build
