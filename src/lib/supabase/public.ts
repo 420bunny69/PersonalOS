@@ -1,5 +1,6 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { getSupabasePublicEnv } from "./env";
+import type { Database } from "./types";
 
 /**
  * Cookie-less client for cached public reads.
@@ -7,7 +8,7 @@ import { getSupabasePublicEnv } from "./env";
  */
 export function createPublicClient() {
   const { url, publishableKey } = getSupabasePublicEnv();
-  return createSupabaseClient(url, publishableKey, {
+  return createSupabaseClient<Database>(url, publishableKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
