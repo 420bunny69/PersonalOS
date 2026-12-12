@@ -16,7 +16,7 @@
 # 1. Link your local workspace to your Supabase project
 npm run db:link
 
-# 2. Push SQL migrations to the linked project
+# 2. Push SQL migrations to the linked remote Supabase project (supabase db push --remote)
 npm run db:push
 
 # 3. Regenerate TypeScript types into src/lib/supabase/types.ts
