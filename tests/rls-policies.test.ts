@@ -34,6 +34,8 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
   let adminUserId = "";
   let draftProjectId = "";
   let publishedProjectId = "";
+  let publishedSectionId = "";
+  let publishedBlogPostId = "";
   let privateMediaId = "";
   let contactMessageId = "";
   let analyticsEventId = "";
@@ -132,6 +134,28 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
       .single();
     publishedProjectId = pubProj!.id;
 
+    const { data: pubSection } = await serviceClient
+      .from("site_sections")
+      .insert({
+        section_key: `rls-${runId}`,
+        stage: "published",
+        title: "Public Section",
+      })
+      .select("id")
+      .single();
+    publishedSectionId = pubSection!.id;
+
+    const { data: pubBlogPost } = await serviceClient
+      .from("blog_posts")
+      .insert({
+        slug: `rls-blog-${runId}`,
+        title: "Public Blog Post",
+        status: "published",
+      })
+      .select("id")
+      .single();
+    publishedBlogPostId = pubBlogPost!.id;
+
     const { data: privMedia } = await serviceClient
       .from("media_assets")
       .insert({
@@ -169,6 +193,18 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
         .from("projects")
         .delete()
         .eq("id", publishedProjectId);
+    }
+    if (publishedSectionId) {
+      await serviceClient
+        .from("site_sections")
+        .delete()
+        .eq("id", publishedSectionId);
+    }
+    if (publishedBlogPostId) {
+      await serviceClient
+        .from("blog_posts")
+        .delete()
+        .eq("id", publishedBlogPostId);
     }
     if (uploadedPrivatePath) {
       await serviceClient.storage
@@ -239,6 +275,30 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
   });
 
   it("anon and non-admin cannot write to any table directly (including contact_messages and analytics_events)", async () => {
+    const { data: projectBefore, error: projectBeforeError } =
+      await serviceClient
+        .from("projects")
+        .select("title, status, updated_at")
+        .eq("id", publishedProjectId)
+        .single();
+    expect(projectBeforeError).toBeNull();
+
+    const { data: sectionBefore, error: sectionBeforeError } =
+      await serviceClient
+        .from("site_sections")
+        .select("title, stage, updated_at")
+        .eq("id", publishedSectionId)
+        .single();
+    expect(sectionBeforeError).toBeNull();
+
+    const { data: blogPostBefore, error: blogPostBeforeError } =
+      await serviceClient
+        .from("blog_posts")
+        .select("title, status, updated_at")
+        .eq("id", publishedBlogPostId)
+        .single();
+    expect(blogPostBeforeError).toBeNull();
+
     for (const client of [anonClient, nonAdminClient]) {
       const projInsert = await client.from("projects").insert({
         slug: `illegal-${runId}`,
@@ -250,14 +310,81 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
       const projUpdate = await client
         .from("projects")
         .update({ title: "Hacked" })
-        .eq("id", publishedProjectId);
-      expect(projUpdate.error ?? projUpdate.data).toBeTruthy();
-      const { data: verifyProj } = await serviceClient
+        .eq("id", publishedProjectId)
+        .select("id");
+      expect(projUpdate.error !== null || projUpdate.data?.length === 0).toBe(
+        true
+      );
+
+      const projDelete = await client
         .from("projects")
-        .select("title")
+        .delete()
+        .eq("id", publishedProjectId)
+        .select("id");
+      expect(projDelete.error !== null || projDelete.data?.length === 0).toBe(
+        true
+      );
+
+      const sectionUpdate = await client
+        .from("site_sections")
+        .update({ title: "Hacked", stage: "draft" })
+        .eq("id", publishedSectionId)
+        .select("id");
+      expect(
+        sectionUpdate.error !== null || sectionUpdate.data?.length === 0
+      ).toBe(true);
+
+      const sectionDelete = await client
+        .from("site_sections")
+        .delete()
+        .eq("id", publishedSectionId)
+        .select("id");
+      expect(
+        sectionDelete.error !== null || sectionDelete.data?.length === 0
+      ).toBe(true);
+
+      const blogPostUpdate = await client
+        .from("blog_posts")
+        .update({ title: "Hacked", status: "draft" })
+        .eq("id", publishedBlogPostId)
+        .select("id");
+      expect(
+        blogPostUpdate.error !== null || blogPostUpdate.data?.length === 0
+      ).toBe(true);
+
+      const blogPostDelete = await client
+        .from("blog_posts")
+        .delete()
+        .eq("id", publishedBlogPostId)
+        .select("id");
+      expect(
+        blogPostDelete.error !== null || blogPostDelete.data?.length === 0
+      ).toBe(true);
+
+      const { data: projectAfter, error: projectAfterError } = await serviceClient
+        .from("projects")
+        .select("title, status, updated_at")
         .eq("id", publishedProjectId)
         .single();
-      expect(verifyProj?.title).toBe("Public Project");
+      expect(projectAfterError).toBeNull();
+      expect(projectAfter).toEqual(projectBefore);
+
+      const { data: sectionAfter, error: sectionAfterError } = await serviceClient
+        .from("site_sections")
+        .select("title, stage, updated_at")
+        .eq("id", publishedSectionId)
+        .single();
+      expect(sectionAfterError).toBeNull();
+      expect(sectionAfter).toEqual(sectionBefore);
+
+      const { data: blogPostAfter, error: blogPostAfterError } =
+        await serviceClient
+          .from("blog_posts")
+          .select("title, status, updated_at")
+          .eq("id", publishedBlogPostId)
+          .single();
+      expect(blogPostAfterError).toBeNull();
+      expect(blogPostAfter).toEqual(blogPostBefore);
 
       const contactInsert = await client.from("contact_messages").insert({
         sender_name: "Attacker",
@@ -272,7 +399,32 @@ describe.runIf(hasLiveSupabaseEnv)("Supabase RLS & Storage Isolation", () => {
       });
       expect(analyticsInsert.error).not.toBeNull();
     }
-  });
+
+    const { data: projectAfter, error: projectAfterError } = await serviceClient
+      .from("projects")
+      .select("title, status, updated_at")
+      .eq("id", publishedProjectId)
+      .single();
+    expect(projectAfterError).toBeNull();
+    expect(projectAfter).toEqual(projectBefore);
+
+    const { data: sectionAfter, error: sectionAfterError } = await serviceClient
+      .from("site_sections")
+      .select("title, stage, updated_at")
+      .eq("id", publishedSectionId)
+      .single();
+    expect(sectionAfterError).toBeNull();
+    expect(sectionAfter).toEqual(sectionBefore);
+
+    const { data: blogPostAfter, error: blogPostAfterError } =
+      await serviceClient
+        .from("blog_posts")
+        .select("title, status, updated_at")
+        .eq("id", publishedBlogPostId)
+        .single();
+    expect(blogPostAfterError).toBeNull();
+    expect(blogPostAfter).toEqual(blogPostBefore);
+  }, 30_000);
 
   it("validated server-only service client inserts contact/analytics without exposing SELECT to anon or non-admin", async () => {
     const { data: msg, error: msgErr } = await serviceClient
