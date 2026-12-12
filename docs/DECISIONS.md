@@ -7,11 +7,11 @@ This file records key architectural and security decisions made for PersonalOS s
 ## ADR-001: Shared-Store Rate Limiting for Public Write Endpoints
 
 - **Context:** `POST /api/contact` and `POST /api/analytics` are public endpoints hosted on Vercel Serverless Functions.
-- **Decision:** Use a **shared store** (Upstash Redis via Vercel integration, or a PostgreSQL rate-limit counter table + RPC in Supabase) instead of an in-memory `Map` or process-local sliding window.
+- **Decision:** Use **Upstash Redis** via the Vercel integration with `@upstash/ratelimit` for both public write endpoints. Contact submissions are limited to 5 per hour per hashed IP; analytics events are limited to 120 per minute per hashed IP. If the shared store or its required configuration is unavailable, the endpoints fail closed with `503` rather than bypassing the limit.
 - **Why:**
   1. Vercel serverless functions scale horizontally across isolated instances and experience frequent cold starts; an in-memory rate limiter resets on every cold start and is trivially bypassed when concurrent requests hit different instances.
   2. A shared store enforces a single consistent rate-limit counter per IP/route across all serverless invocations.
-  3. **Upstash Redis** offers sub-millisecond atomic increments with built-in TTL expiration; a **PostgreSQL counter table** avoids adding another external service if zero extra infra is preferred. Either satisfies the shared-state requirement.
+  3. The repository already documents Upstash credentials in `.env.example`, so using Upstash avoids adding a rate-limit table and migration while providing atomic shared counters with expiration.
 
 ---
 

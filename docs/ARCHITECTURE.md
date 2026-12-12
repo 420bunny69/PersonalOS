@@ -88,7 +88,7 @@ d:\PersonalOS\
 │   │   │   ├── registry.ts         # Central Section Registry + Zod config schemas
 │   │   │   └── schemas.ts          # Zod schemas for each section's config JSONB
 │   │   ├── security/
-│   │   │   ├── rate-limit.ts       # Shared-store rate limiter (Upstash Redis / Postgres)
+│   │   │   ├── rate-limit.ts       # Shared-store sliding-window limiter (Upstash Redis)
 │   │   │   ├── hash.ts             # Secret-salt hashing for ip_hash & session_hash
 │   │   │   ├── sanitize.ts         # Rich-text HTML sanitization (DOMPurify / isomorphic)
 │   │   │   └── upload.ts           # MIME type (no SVG) & file size validation
@@ -123,7 +123,7 @@ PersonalOS separates **content collections** from **configuration/layout singlet
 
 | Route Group | Rendering Mode | Supabase Client | Caching / Revalidation |
 | :--- | :--- | :--- | :--- |
-| `/(public)/*` | Server Components (`'use cache'` + `cacheTag`) | `createPublicClient()` (`publishable` key, no cookies) | Cached via `'use cache'` + `cacheTag('portfolio:published', 'projects', 'blog')`. Admin publish/save actions call `revalidateTag(...)`. |
+| `/(public)/*` | Server Components with request-time data reads | `createPublicClient()` (`publishable` key, no cookies) | Public data is read per request so direct database edits to published section order/visibility are visible on refresh. Reads do not use a persistent cache until external database edits can invalidate it. |
 | `/(preview)/*` | Dynamic SSR (`force-dynamic`) | `createServerClient()` (authenticated admin cookies) | Never cached. Reads `stage = 'draft'` and `status IN ('draft', 'published')`. |
 | `/admin/*` | Dynamic SSR (`force-dynamic`) | `createServerClient()` (authenticated admin cookies) | Never cached. Every page and Server Action calls `requireAdmin()`. |
 | `/api/contact`, `/api/analytics` | Dynamic Route Handlers | `createAdminClient()` (`SUPABASE_SECRET_KEY`, server-only) | No cache. Validates with Zod + rate-limits by IP before inserting. |
@@ -136,12 +136,12 @@ PersonalOS separates **content collections** from **configuration/layout singlet
 
 ### Public Read Flow
 1. Visitor requests `/`.
-2. `/(public)/page.tsx` calls `getPublishedPortfolio()` in `src/lib/db/portfolio.ts`.
-3. `getPublishedPortfolio()` uses `createPublicClient()` (`anon` key) inside `unstable_cache(..., { tags: ['portfolio:published'] })` to fetch:
+2. `src/app/page.tsx` calls `getPublishedPortfolio()` in `src/lib/db/portfolio.ts` inside a request-time Suspense boundary.
+3. `getPublishedPortfolio()` waits for `connection()` and uses `createPublicClient()` (`publishable` key, no cookies) to fetch:
    - `site_settings` (`stage = 'published'`)
    - `themes` (referenced active theme, `stage = 'published'`)
-   - `site_sections` (`stage = 'published'`, `is_enabled = true`, ordered by `display_order`)
-   - Data for enabled sections (projects, skills, profile, etc., all `status = 'published'`).
+   - `site_sections` (`stage = 'published'`, `is_enabled = true`, ordered by `display_order ASC`)
+   - Data for enabled sections (projects, skills, profile, etc., all explicitly filtered to published status in addition to RLS).
 4. `<SectionRenderer />` maps each `site_sections` row through `sectionRegistry`, validates `config` with Zod, skips & logs unknown/invalid sections, and renders Server/Client Components.
 
 ### Admin Mutation & Publish Flow
@@ -160,9 +160,9 @@ PersonalOS separates **content collections** from **configuration/layout singlet
 2. Client sends `POST /api/contact` or `POST /api/analytics`.
 3. Route Handler:
    - Checks honeypot field (for contact form) and request origin.
-   - Enforces IP-based rate limit using a **shared store** (`src/lib/security/rate-limit.ts` backed by Upstash Redis or a Postgres counter table — see `docs/DECISIONS.md`).
+   - Enforces IP-based rate limits using the **shared Upstash Redis store** (`src/lib/security/rate-limit.ts`): contact is 5/hour/IP and analytics is 120/minute/IP. IPs used as limiter identifiers are HMACed with `HASH_SECRET_SALT`.
    - Parses and validates payload with Zod (rejects oversized/invalid payloads with `400`).
-   - Computes `ip_hash` / `session_hash` using HMAC-SHA256 with a server-only secret salt (`HASH_SECRET_SALT`) so raw IPs/sessions are never stored and hashes resist rainbow-table attacks.
+   - Checks the contact honeypot and computes `ip_hash` / `session_hash` using HMAC-SHA256 with a server-only secret salt (`HASH_SECRET_SALT`) so raw IPs/sessions are never stored and hashes resist rainbow-table attacks.
    - Inserts row using `createAdminClient()` (`service_role` server-only).
    - Returns `201 Created` (no data echoed back; `anon` has zero `SELECT` access on `contact_messages` or `analytics_events`).
 
