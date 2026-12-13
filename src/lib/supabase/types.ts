@@ -1017,6 +1017,7 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: undefined
       }
+      set_active_resume: { Args: { p_id: string }; Returns: undefined }
       publish_theme: { Args: { p_slug: string }; Returns: undefined }
     }
     Enums: {

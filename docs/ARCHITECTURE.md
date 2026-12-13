@@ -117,7 +117,7 @@ PersonalOS separates **content collections** from **configuration/layout singlet
    - **Why this prevents preview leaks:** Public queries filter on `stage = 'published'` and are enforced by PostgreSQL RLS (`anon` cannot `SELECT` any `stage = 'draft'` or `status = 'draft'` row).
 3. **Media & Storage Isolation:**
    - **Public bucket (`portfolio-public`):** Stores only assets associated with published content. `image/svg+xml` is disallowed to prevent stored-XSS payloads.
-   - **Private bucket (`portfolio-private`):** Stores draft/unpublished media, resumes, and certificates. Unreadable to `anon`; accessed by admins (or authorized downloads) only via short-lived server-generated signed URLs. When an asset is published, it is promoted or exposed via the public bucket/signed URL policy as configured.
+   - **Private bucket (`portfolio-private`):** Stores draft/unpublished media, resumes, and certificate images. Unreadable to `anon`; admin previews use short-lived server-generated signed URLs. Project and certificate images are promoted to `portfolio-public` when published and moved back to private storage when unpublished. Resume PDFs always remain private and are downloaded through a server route that creates a fresh short-lived signed URL.
 
 ---
 
@@ -128,7 +128,7 @@ PersonalOS separates **content collections** from **configuration/layout singlet
 | `/(public)/*` | Server Components with request-time data reads | `createPublicClient()` (`publishable` key, no cookies) | Public data is read per request so direct database edits to published section order/visibility are visible on refresh. Reads do not use a persistent cache until external database edits can invalidate it. |
 | `/(preview)/*` | Dynamic SSR (`force-dynamic`) | `createServerClient()` (authenticated admin cookies) | Never cached. Reads `stage = 'draft'` and `status IN ('draft', 'published')`. |
 | `/admin/*` | Dynamic SSR (`force-dynamic`) | `createServerClient()` (authenticated admin cookies) | Never cached. Every page and Server Action calls `requireAdmin()`. |
-| `/api/contact`, `/api/analytics` | Dynamic Route Handlers | `createAdminClient()` (`SUPABASE_SECRET_KEY`, server-only) | No cache. Validates with Zod + rate-limits by IP before inserting. |
+| `/api/contact`, `/api/analytics`, `/api/resume/download` | Dynamic Route Handlers | `createAdminClient()` (`SUPABASE_SECRET_KEY`, server-only) | No cache. Contact and analytics validate with Zod + shared-store rate limits before inserting. Resume download reads only the active published metadata and redirects to a fresh, short-lived private signed URL. |
 
 **Key Rule:** Public reads never use `SUPABASE_SECRET_KEY`. Using the publishable (`anon`) client for public reads ensures PostgreSQL RLS acts as an independent security boundary even if a query forgets a `.eq('status', 'published')` filter.
 
@@ -143,7 +143,7 @@ PersonalOS separates **content collections** from **configuration/layout singlet
    - `site_settings` (`stage = 'published'`)
    - `themes` (referenced active theme, `stage = 'published'`)
    - `site_sections` (`stage = 'published'`, `is_enabled = true`, ordered by `display_order ASC`)
-   - Data for enabled sections (projects, skills, profile, etc., all explicitly filtered to published status in addition to RLS).
+   - Data for enabled sections (projects, skills, profile, etc., all explicitly filtered to published status in addition to RLS), published certificate media, and whether an active published resume exists.
 4. `<SectionRenderer />` maps each `site_sections` row through `sectionRegistry`, validates `config` with Zod, skips & logs unknown/invalid sections, and renders Server/Client Components.
 
 ### Admin Mutation & Publish Flow
@@ -155,7 +155,8 @@ PersonalOS separates **content collections** from **configuration/layout singlet
    - For the profile singleton: updates only the `stage = 'draft'` row; profile publishing calls the existing `publish_profile()` RPC to copy draft values to the published row.
    - For configuration/layout singletons: writes to `stage = 'draft'` via `createServerClient()` (RLS enforces `is_admin()`).
    - Writes an entry to `admin_audit_logs` for significant actions (publish, unpublish, delete, settings change).
-   - Project images are first uploaded to `portfolio-private`; publishing copies them to `portfolio-public` and updates the asset metadata before removing the private copy.
+   - Project and certificate images are first uploaded to `portfolio-private`; publishing copies them to `portfolio-public` and updates asset metadata before removing private copies. Unpublishing or archiving an achievement moves its certificate image back to private storage.
+   - Resume PDFs stay in `portfolio-private`. The `set_active_resume(p_id)` RPC checks `is_admin()`, serializes the operation, and switches the active resume in one transaction; a partial unique index prevents more than one `is_active = true` row. Public download requests query only the active published resume, generate a fresh 60-second signed URL on the server, and redirect without caching. The public link records a `resume_download` event by calling the existing `/api/analytics` endpoint; it never writes to resume metadata.
 3. Admin opens `/preview` (verified by `requireAdmin()`), which displays section configuration and draft/published project records; `/preview/projects/[slug]` includes signed previews of private images.
 4. Admin clicks **Publish** -> Server Action updates `status = 'published'`, calls `revalidateTag('portfolio:published', { expire: 0 })` and revalidates the relevant public and admin paths.
 

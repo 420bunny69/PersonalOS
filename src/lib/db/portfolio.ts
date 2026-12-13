@@ -17,6 +17,9 @@ export type PublicMedia = Pick<
 
 export type PortfolioProject = Project & { cover: PublicMedia | null };
 export type PortfolioProfile = Profile & { avatar: PublicMedia | null };
+export type PortfolioAchievement = Tables<"achievements"> & {
+  certificate: PublicMedia | null;
+};
 
 export interface PortfolioData {
   sections: SiteSection[];
@@ -28,9 +31,10 @@ export interface PortfolioData {
   skills: Tables<"skills">[];
   education: Tables<"education">[];
   experience: Tables<"experience">[];
-  achievements: Tables<"achievements">[];
+  achievements: PortfolioAchievement[];
   currentlyExploring: Tables<"currently_exploring">[];
   socialLinks: Tables<"social_links">[];
+  resumeAvailable: boolean;
 }
 
 export interface ProjectDetail {
@@ -108,6 +112,7 @@ export const getPublishedPortfolio = cache(
       achievementsResult,
       exploringResult,
       socialLinksResult,
+      resumeResult,
     ] = await Promise.all([
       client
         .from("site_sections")
@@ -168,6 +173,12 @@ export const getPublishedPortfolio = cache(
         .eq("status", "published")
         .order("display_order", { ascending: true })
         .limit(100),
+      client
+        .from("resume_assets")
+        .select("id")
+        .eq("status", "published")
+        .eq("is_active", true)
+        .maybeSingle(),
     ]);
 
     requireQuerySuccess("site sections", sectionsResult.error);
@@ -180,6 +191,7 @@ export const getPublishedPortfolio = cache(
     requireQuerySuccess("achievements", achievementsResult.error);
     requireQuerySuccess("currently exploring items", exploringResult.error);
     requireQuerySuccess("social links", socialLinksResult.error);
+    requireQuerySuccess("active resume", resumeResult.error);
 
     const categories = categoriesResult.data ?? [];
     const publishedCategoryIds = new Set(categories.map(({ id }) => id));
@@ -187,6 +199,7 @@ export const getPublishedPortfolio = cache(
       publishedCategoryIds.has(category_id)
     );
     const projects = projectsResult.data ?? [];
+    const achievements = achievementsResult.data ?? [];
     const profile = profileResult.data;
     const themeSlug = settings?.active_theme_slug ?? "default";
 
@@ -198,7 +211,11 @@ export const getPublishedPortfolio = cache(
         .eq("slug", themeSlug)
         .maybeSingle(),
       getPublicMedia(
-        [profile?.avatar_media_id, ...projects.map(({ cover_media_id }) => cover_media_id)],
+        [
+          profile?.avatar_media_id,
+          ...projects.map(({ cover_media_id }) => cover_media_id),
+          ...achievements.map(({ certificate_media_id }) => certificate_media_id),
+        ],
         client
       ),
     ]);
@@ -226,9 +243,15 @@ export const getPublishedPortfolio = cache(
       skills,
       education: educationResult.data ?? [],
       experience: experienceResult.data ?? [],
-      achievements: achievementsResult.data ?? [],
+      achievements: achievements.map((achievement) => ({
+        ...achievement,
+        certificate: achievement.certificate_media_id
+          ? (media.get(achievement.certificate_media_id) ?? null)
+          : null,
+      })),
       currentlyExploring: exploringResult.data ?? [],
       socialLinks: socialLinksResult.data ?? [],
+      resumeAvailable: Boolean(resumeResult.data),
     };
   }
 );

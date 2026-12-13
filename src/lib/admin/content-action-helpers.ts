@@ -7,7 +7,16 @@ export async function writeContentAudit(
   session: AdminSession,
   entry: {
     action: string;
-    entityType: "skills" | "skill_categories" | "social_links" | "profiles";
+    entityType:
+      | "skills"
+      | "skill_categories"
+      | "social_links"
+      | "profiles"
+      | "education"
+      | "experience"
+      | "achievements"
+      | "currently_exploring"
+      | "resume_assets";
     entityId?: string;
     summary: string;
     diff?: Record<string, string | number | boolean | null>;
@@ -40,11 +49,18 @@ export function revalidateContentViews(options?: {
     revalidateTag("skills", { expire: 0 });
     revalidateTag("social-links", { expire: 0 });
     revalidateTag("profile", { expire: 0 });
+    revalidateTag("education", { expire: 0 });
+    revalidateTag("experience", { expire: 0 });
+    revalidateTag("achievements", { expire: 0 });
+    revalidateTag("currently-exploring", { expire: 0 });
+    revalidateTag("resume", { expire: 0 });
     revalidatePath("/");
   }
   if (options?.profile || !options) revalidatePath("/admin/profile");
   revalidatePath("/admin");
   revalidatePath("/admin/skills");
   revalidatePath("/admin/social-links");
+  revalidatePath("/admin/experience");
+  revalidatePath("/admin/resume");
   revalidatePath("/preview");
 }

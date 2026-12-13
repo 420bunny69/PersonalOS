@@ -17,6 +17,7 @@ const emptyPortfolio: PortfolioData = {
   achievements: [],
   currentlyExploring: [],
   socialLinks: [],
+  resumeAvailable: false,
 };
 
 function section(

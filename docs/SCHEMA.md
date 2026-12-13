@@ -336,11 +336,12 @@ Resume versions and active downloadable resume.
 | `media_asset_id` | `uuid` | `NOT NULL REFERENCES public.media_assets(id) ON DELETE RESTRICT` | PDF file in Storage |
 | `is_active` | `boolean` | `NOT NULL DEFAULT false` | Current public resume |
 | `status` | `text` | `NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','archived'))` | |
-| `download_count` | `integer` | `NOT NULL DEFAULT 0` | |
+| `download_count` | `integer` | `NOT NULL DEFAULT 0` | Public download events are recorded through `analytics_events`; anon clients never update this field. |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-- **Indexes:** `INDEX idx_resume_assets_active (status, is_active)`.
+- **Indexes:** `INDEX idx_resume_assets_active (status, is_active)`; partial unique index `idx_resume_assets_single_active (is_active) WHERE is_active = true` (Phase 4 migration).
+- **Activation:** `public.set_active_resume(p_id)` checks `public.is_admin()`, serializes activation, and deactivates/activates rows in one transaction. It is executable by authenticated users but rejects callers that are not admins. The partial unique index is a database backstop; migration application fails if pre-existing data has multiple active rows, which must be resolved first.
 
 ### 2.18 `blog_posts`
 Technical articles and learning journal entries (UI in Phase 7; table created in Phase 2).
@@ -458,4 +459,4 @@ Allowed MIME types: `image/jpeg`, `image/png`, `image/webp`, `application/pdf` (
 - **Bucket `portfolio-private`** (draft/unpublished media, resumes, and certificates):
   - `anon` `SELECT` / `INSERT` / `UPDATE` / `DELETE`: **Denied** (zero anonymous access).
   - `admin` `SELECT` / `INSERT` / `UPDATE` / `DELETE`: Allowed iff `public.is_admin()` is `true` and MIME/size constraints pass.
-  - **Signed URLs:** Server-side routes generate short-lived signed URLs for admin previews of draft assets, and for public downloads of active `published` resumes (`resume_assets`) or published certificates when served from `portfolio-private`.
+  - **Signed URLs:** Server-side routes generate short-lived signed URLs for admin previews of draft assets and for public downloads of active `published` resumes (`resume_assets`). Resume files remain private. Certificate images are moved to `portfolio-public` when their achievement is published and moved back to private storage when unpublished or archived.

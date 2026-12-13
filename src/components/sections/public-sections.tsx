@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { SectionComponentProps, SiteSection } from "@/lib/sections/registry";
 import type { PortfolioProject } from "@/lib/db/portfolio";
 import { ContactForm } from "@/components/public/contact-form";
+import { ResumeDownloadLink } from "@/components/public/resume-download-link";
 import { safeExternalUrl } from "@/lib/security/external-url";
 
 function SectionFrame({
@@ -172,6 +173,7 @@ export function HeroSection({
                 Get in touch
               </a>
             )}
+            {data.resumeAvailable && <ResumeDownloadLink />}
           </div>
           {socialLinks.length > 0 && (
             <ul className="mt-8 flex flex-wrap gap-x-5 gap-y-2">
@@ -523,9 +525,19 @@ export function AchievementsSection({
             const href = safeExternalUrl(item.credential_url);
             return (
               <article
-                className="rounded-2xl border border-border bg-card p-5 sm:p-6"
+                className="overflow-hidden rounded-2xl border border-border bg-card p-5 sm:p-6"
                 key={item.id}
               >
+                {item.certificate && (
+                  <Image
+                    alt={item.certificate.alt_text || item.title}
+                    className="mb-5 aspect-video w-full rounded-xl object-cover"
+                    height={720}
+                    src={item.certificate.publicUrl}
+                    unoptimized
+                    width={1280}
+                  />
+                )}
                 <p className="text-xs font-semibold uppercase tracking-wide text-primary">
                   {item.category}
                 </p>
