@@ -1,6 +1,12 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/auth/require-admin";
+
+export const metadata: Metadata = {
+  title: "Draft Preview | PersonalOS",
+  robots: { index: false, follow: false },
+};
 
 async function PreviewGuard({ children }: { children: React.ReactNode }) {
   await requireAdmin();

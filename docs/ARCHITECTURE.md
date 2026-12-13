@@ -31,6 +31,7 @@ d:\PersonalOS\
 ├── public/                         # Static fallback assets (favicon, placeholder SVG)
 ├── src/
 │   ├── app/
+│   │   ├── (auth)/admin/login/     # Public sign-in route, outside the protected admin layout
 │   │   ├── (public)/               # Public portfolio routes (published data only)
 │   │   │   ├── layout.tsx          # Public shell: theme CSS vars, nav, footer
 │   │   │   ├── page.tsx            # Dynamic homepage driven by site_sections
@@ -39,16 +40,15 @@ d:\PersonalOS\
 │   │   │   └── blog/               # Phase 7: /blog & /blog/[slug]
 │   │   ├── (preview)/              # Authenticated draft preview routes
 │   │   │   └── preview/
-│   │   │       ├── layout.tsx      # Admin-gated preview banner + draft theme
-│   │   │       ├── page.tsx        # Renders draft site_sections + draft/published content
+│   │   │       ├── layout.tsx      # Admin-gated preview banner
+│   │   │       ├── page.tsx        # Shows section config + draft/published projects
 │   │   │       └── projects/
 │   │   │           └── [slug]/page.tsx
 │   │   ├── admin/                  # Private CMS routes (auth + admins table required)
-│   │   │   ├── login/page.tsx      # Admin sign-in (no public signup)
-│   │   │   ├── layout.tsx          # Admin shell + sidebar + requireAdmin() guard
+│   │   │   ├── layout.tsx          # Admin shell + requireAdmin() guard
 │   │   │   ├── page.tsx            # Dashboard overview
 │   │   │   ├── profile/page.tsx    # Profile & social links editor
-│   │   │   ├── projects/page.tsx   # Project CRUD + media ordering
+│   │   │   ├── projects/           # Project CRUD, media ordering, publish actions
 │   │   │   ├── skills/page.tsx     # Skill categories & skills CRUD
 │   │   │   ├── experience/page.tsx # Education, experience, achievements, exploring
 │   │   │   ├── sections/page.tsx   # Phase 5: section order, visibility, config
@@ -81,7 +81,7 @@ d:\PersonalOS\
 │   │   │   └── require-admin.ts    # Verifies Supabase user + admins table membership
 │   │   ├── db/                     # Single data layer (all queries & mutations live here)
 │   │   │   ├── portfolio.ts        # Aggregated read queries for public & preview
-│   │   │   ├── projects.ts         # Project queries & admin mutations
+│   │   │   ├── admin-projects.ts   # Authenticated admin project and image queries
 │   │   │   ├── sections.ts         # Section config queries & publish RPCs
 │   │   │   └── ...                 # Domain modules per entity
 │   │   ├── sections/
@@ -145,15 +145,16 @@ PersonalOS separates **content collections** from **configuration/layout singlet
 4. `<SectionRenderer />` maps each `site_sections` row through `sectionRegistry`, validates `config` with Zod, skips & logs unknown/invalid sections, and renders Server/Client Components.
 
 ### Admin Mutation & Publish Flow
-1. Admin submits a form in `/admin/...` (validated client-side with React Hook Form + Zod).
+1. Admin submits a form in `/admin/...` (project input uses the shared Zod schema).
 2. Server Action runs:
-   - Calls `await requireAdmin()` (verifies `auth.getUser()` AND row in `admins`).
+   - Calls `await requireAdminAction()` (verifies `auth.getUser()` AND row in `admins`).
    - Re-validates input with Zod on the server.
    - For content collections: new items are created as `status = 'draft'`. Edits to already-published rows go live on save and immediately call `revalidateTag('portfolio:published')` (plus entity tags); unpublishing a row also triggers cache revalidation.
    - For configuration/layout singletons: writes to `stage = 'draft'` via `createServerClient()` (RLS enforces `is_admin()`).
    - Writes an entry to `admin_audit_logs` for significant actions (publish, unpublish, delete, settings change).
-3. Admin clicks **Preview** -> opens `/preview` in a new tab (verified by `requireAdmin()`, renders draft state).
-4. Admin clicks **Publish** -> Server Action executes atomic `publish_*` RPC (or updates `status = 'published'`), calls `revalidateTag('portfolio:published')` and `revalidatePath('/')`.
+   - Project images are first uploaded to `portfolio-private`; publishing copies them to `portfolio-public` and updates the asset metadata before removing the private copy.
+3. Admin opens `/preview` (verified by `requireAdmin()`), which displays section configuration and draft/published project records; `/preview/projects/[slug]` includes signed previews of private images.
+4. Admin clicks **Publish** -> Server Action updates `status = 'published'`, calls `revalidateTag('portfolio:published', { expire: 0 })` and revalidates the relevant public and admin paths.
 
 ### Public Write Flow (Contact & Analytics)
 1. Visitor submits contact form or triggers a page/project/resume event.

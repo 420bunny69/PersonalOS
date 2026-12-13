@@ -14,6 +14,7 @@ export type ProjectActionResult<T = undefined> =
       success: false;
       error: string;
       fieldErrors?: Record<string, string[] | undefined>;
+      safeToDeleteUpload?: boolean;
     };
 
 const uuidSchema = z.string().uuid();
@@ -128,8 +129,11 @@ export async function saveProject(
       diff: { slug: updated.slug, status: updated.status },
     });
     revalidateProjectViews(updated.slug);
-    if (auditError) return { success: false, error: auditError };
-    return { success: true, data: updated };
+    return {
+      success: true,
+      data: updated,
+      ...(auditError ? { warning: auditError } : {}),
+    };
   }
 
   const { data: lastProject, error: orderError } = await session.supabase
@@ -168,8 +172,11 @@ export async function saveProject(
     diff: { slug: created.slug, status: created.status },
   });
   revalidateProjectViews(created.slug);
-  if (auditError) return { success: false, error: auditError };
-  return { success: true, data: created };
+  return {
+    success: true,
+    data: created,
+    ...(auditError ? { warning: auditError } : {}),
+  };
 }
 
 async function getProjectMedia(
@@ -248,10 +255,15 @@ export async function registerProjectMedia(
     return {
       success: false,
       error: databaseErrorMessage(projectError, "load the project"),
+      safeToDeleteUpload: true,
     };
   }
   if (!project) {
-    return { success: false, error: "The project no longer exists." };
+    return {
+      success: false,
+      error: "The project no longer exists.",
+      safeToDeleteUpload: true,
+    };
   }
 
   const { error: objectError } = await session.supabase.storage
@@ -261,27 +273,75 @@ export async function registerProjectMedia(
     return {
       success: false,
       error: "The uploaded image could not be found in private storage.",
+      safeToDeleteUpload: true,
     };
+  }
+
+  const { data: lastMedia, error: orderError } = await session.supabase
+    .from("project_media")
+    .select("display_order")
+    .eq("project_id", media.projectId)
+    .order("display_order", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (orderError) {
+    return {
+      success: false,
+      error: databaseErrorMessage(orderError, "load project image order"),
+      safeToDeleteUpload: true,
+    };
+  }
+
+  const targetBucket =
+    project.status === "published" ? "portfolio-public" : "portfolio-private";
+  if (targetBucket === "portfolio-public") {
+    const { error: copyError } = await session.supabase.storage
+      .from("portfolio-private")
+      .copy(media.storagePath, media.storagePath, {
+        destinationBucket: "portfolio-public",
+      });
+    if (copyError) {
+        const publicCopyRemoved = await removeStorageCopies(
+          session.supabase,
+          "portfolio-public",
+          [media.storagePath]
+        );
+      return {
+        success: false,
+          error: publicCopyRemoved
+            ? "The uploaded image could not be copied to public storage."
+            : "The uploaded image could not be copied, and an unused public copy could not be removed.",
+          safeToDeleteUpload: publicCopyRemoved,
+      };
+    }
   }
 
   const { data: asset, error: assetError } = await session.supabase
     .from("media_assets")
     .insert({
-      storage_bucket: "portfolio-private",
+      storage_bucket: targetBucket,
       storage_path: media.storagePath,
       file_name: media.fileName,
       mime_type: media.mimeType,
       size_bytes: media.sizeBytes,
       category: "project",
       alt_text: media.altText || null,
-      is_public: false,
+      is_public: targetBucket === "portfolio-public",
     })
     .select("id")
     .single();
   if (assetError) {
+    const publicCopyRemoved =
+      targetBucket !== "portfolio-public" ||
+      (await removeStorageCopies(session.supabase, targetBucket, [
+        media.storagePath,
+      ]));
     return {
       success: false,
-      error: databaseErrorMessage(assetError, "register the uploaded image"),
+      error: publicCopyRemoved
+        ? databaseErrorMessage(assetError, "register the uploaded image")
+        : "The image could not be registered, and its unused public copy could not be removed.",
+      safeToDeleteUpload: publicCopyRemoved,
     };
   }
 
@@ -290,7 +350,7 @@ export async function registerProjectMedia(
     .insert({
       project_id: media.projectId,
       media_asset_id: asset.id,
-      display_order: Date.now(),
+      display_order: (lastMedia?.display_order ?? -1) + 1,
       is_cover: media.isCover || !project.cover_media_id,
       alt_text: media.altText || null,
     });
@@ -299,19 +359,23 @@ export async function registerProjectMedia(
       .from("media_assets")
       .delete()
       .eq("id", asset.id);
-    const objectRemoved = await removeStorageCopies(
-      session.supabase,
-      "portfolio-private",
-      [media.storagePath]
-    );
-    if (assetDeleteError || !objectRemoved) {
+    const objectRemoved =
+      !assetDeleteError &&
+      (await removeStorageCopies(session.supabase, targetBucket, [
+        media.storagePath,
+      ]));
+    const rolledBack = !assetDeleteError && objectRemoved;
+    if (!rolledBack) {
       console.error("[admin/projects] Failed to roll back image registration", {
         assetDeleteCode: assetDeleteError?.code,
       });
     }
     return {
       success: false,
-      error: databaseErrorMessage(galleryError, "attach the image to the project"),
+      error: rolledBack
+        ? databaseErrorMessage(galleryError, "attach the image to the project")
+        : "The image could not be attached, and automatic cleanup was incomplete. Refresh to check whether the image was attached.",
+      safeToDeleteUpload: rolledBack,
     };
   }
 
@@ -322,58 +386,41 @@ export async function registerProjectMedia(
       .update({ cover_media_id: asset.id })
       .eq("id", media.projectId);
     if (coverError) {
-      await session.supabase
+      const { error: linkRollbackError } = await session.supabase
         .from("project_media")
         .delete()
         .eq("project_id", media.projectId)
         .eq("media_asset_id", asset.id);
-      await session.supabase.from("media_assets").delete().eq("id", asset.id);
-      await removeStorageCopies(session.supabase, "portfolio-private", [
-        media.storagePath,
-      ]);
+      const { error: assetRollbackError } = linkRollbackError
+        ? { error: linkRollbackError }
+        : await session.supabase
+            .from("media_assets")
+            .delete()
+            .eq("id", asset.id);
+      const objectRemoved =
+        !linkRollbackError &&
+        !assetRollbackError &&
+        (await removeStorageCopies(session.supabase, targetBucket, [
+          media.storagePath,
+        ]));
+      const rolledBack =
+        !linkRollbackError && !assetRollbackError && objectRemoved;
       return {
         success: false,
-        error: databaseErrorMessage(coverError, "set the project cover image"),
+        error: rolledBack
+          ? databaseErrorMessage(coverError, "set the project cover image")
+          : "The cover could not be changed, and automatic image cleanup was incomplete. Refresh to check the project.",
+        safeToDeleteUpload: rolledBack,
       };
     }
   }
 
-  let finalBucket: "portfolio-private" | "portfolio-public" =
-    "portfolio-private";
-  if (project.status === "published") {
-    const { error: copyError } = await session.supabase.storage
-      .from("portfolio-private")
-      .copy(media.storagePath, media.storagePath, {
-        destinationBucket: "portfolio-public",
-      });
-    if (copyError) {
-      return {
-        success: false,
-        error: "The image is attached, but could not be published to public storage.",
-      };
-    }
-
-    const { error: visibilityError } = await session.supabase
-      .from("media_assets")
-      .update({
-        storage_bucket: "portfolio-public",
-        is_public: true,
-      })
-      .eq("id", asset.id);
-    if (visibilityError) {
-      await removeStorageCopies(session.supabase, "portfolio-public", [
-        media.storagePath,
-      ]);
-      return {
-        success: false,
-        error: databaseErrorMessage(visibilityError, "publish the project image"),
-      };
-    }
-    finalBucket = "portfolio-public";
-    await removeStorageCopies(session.supabase, "portfolio-private", [
+  const finalBucket: "portfolio-private" | "portfolio-public" = targetBucket;
+  const cleanupWarning =
+    targetBucket === "portfolio-public" &&
+    !(await removeStorageCopies(session.supabase, "portfolio-private", [
       media.storagePath,
-    ]);
-  }
+    ]));
 
   const auditError = await writeAudit(session, {
     action: "add_project_media",
@@ -382,10 +429,13 @@ export async function registerProjectMedia(
     diff: { mediaAssetId: asset.id, storageBucket: finalBucket },
   });
   revalidateProjectViews(project.slug);
-  if (auditError) return { success: false, error: auditError };
+  const warnings = [auditError, cleanupWarning
+    ? "The image is live, but its private upload copy could not be removed."
+    : null].filter((warning): warning is string => Boolean(warning));
   return {
     success: true,
     data: { id: asset.id, storageBucket: finalBucket },
+    ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
   };
 }
 
@@ -438,10 +488,16 @@ async function transitionProject(
         destinationBucket: copyTo,
       });
     if (error) {
-      await removeStorageCopies(session.supabase, copyTo, copiedPaths);
+      const copiesRemoved = await removeStorageCopies(
+        session.supabase,
+        copyTo,
+        copiedPaths
+      );
       return {
         success: false,
-        error: `Could not prepare image "${asset.file_name}" for ${targetStatus === "published" ? "publishing" : "private storage"}.`,
+        error: copiesRemoved
+          ? `Could not prepare image "${asset.file_name}" for ${targetStatus === "published" ? "publishing" : "private storage"}.`
+          : `Could not prepare image "${asset.file_name}", and previously copied images could not be cleaned up. Contact the administrator before retrying.`,
       };
     }
     copiedPaths.push(asset.storage_path);
@@ -486,14 +542,16 @@ async function transitionProject(
   }
 
   if (metadataErrors.length > 0) {
+    let metadataRollbackFailed = false;
     for (const asset of assetsToCopy) {
-      await session.supabase
+      const { error } = await session.supabase
         .from("media_assets")
         .update({
           storage_bucket: asset.storage_bucket,
           is_public: asset.is_public,
         })
         .eq("id", asset.id);
+      if (error) metadataRollbackFailed = true;
     }
     const { error: rollbackError } = await session.supabase
       .from("projects")
@@ -511,7 +569,7 @@ async function transitionProject(
     return {
       success: false,
       error:
-        rollbackError || !copiesRemoved
+        rollbackError || !copiesRemoved || metadataRollbackFailed
           ? "The status change could not be completed and automatic cleanup was incomplete. Contact the administrator."
           : "The project status change could not update all image records; the change was rolled back.",
     };
@@ -529,22 +587,17 @@ async function transitionProject(
     (await removeStorageCopies(session.supabase, copyFrom, copiedPaths));
   revalidateProjectViews(project.slug);
 
-  if (auditError) {
-    return {
-      success: false,
-      error: oldCopiesRemoved
-        ? auditError
-        : `${auditError} The old image copies also need cleanup.`,
-    };
-  }
-  if (!oldCopiesRemoved) {
-    return {
-      success: true,
-      data: updated,
-      warning: `Project ${targetStatus}, but old image copies could not be removed.`,
-    };
-  }
-  return { success: true, data: updated };
+  const warnings = [
+    auditError,
+    !oldCopiesRemoved
+      ? `Project ${targetStatus}, but old image copies could not be removed.`
+      : null,
+  ].filter((warning): warning is string => Boolean(warning));
+  return {
+    success: true,
+    data: updated,
+    ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+  };
 }
 
 export async function publishProject(
@@ -645,9 +698,20 @@ export async function reorderProject(
     console.error("[admin/projects] Final reorder write failed", {
       code: third.error.code,
     });
+    const neighborRollback = await session.supabase
+      .from("projects")
+      .update({ display_order: neighbor.display_order })
+      .eq("id", neighbor.id);
+    const currentRollback = await session.supabase
+      .from("projects")
+      .update({ display_order: current.display_order })
+      .eq("id", current.id);
     return {
       success: false,
-      error: "The project order could not be completed. Refresh and review the list.",
+      error:
+        neighborRollback.error || currentRollback.error
+          ? "The project order could not be completed or restored. Refresh and review the list before retrying."
+          : "The project order could not be completed. The original order was restored.",
     };
   }
 
@@ -658,8 +722,137 @@ export async function reorderProject(
     diff: { previousOrder: current.display_order, newOrder: neighbor.display_order },
   });
   revalidateProjectViews();
-  if (auditError) return { success: false, error: auditError };
-  return { success: true, data: undefined };
+  return {
+    success: true,
+    data: undefined,
+    ...(auditError ? { warning: auditError } : {}),
+  };
+}
+
+export async function reorderProjectMedia(
+  projectId: unknown,
+  mediaAssetId: unknown,
+  direction: unknown
+): Promise<ProjectActionResult> {
+  const session = await requireAdminAction();
+  const parsedProjectId = uuidSchema.safeParse(projectId);
+  const parsedMediaAssetId = uuidSchema.safeParse(mediaAssetId);
+  const parsedDirection = z.enum(["up", "down"]).safeParse(direction);
+  if (
+    !parsedProjectId.success ||
+    !parsedMediaAssetId.success ||
+    !parsedDirection.success
+  ) {
+    return { success: false, error: "The image order request is invalid." };
+  }
+
+  const { data: project, error: projectError } = await session.supabase
+    .from("projects")
+    .select("id, slug")
+    .eq("id", parsedProjectId.data)
+    .maybeSingle();
+  if (projectError) {
+    return {
+      success: false,
+      error: databaseErrorMessage(projectError, "load the project"),
+    };
+  }
+  if (!project) return { success: false, error: "The project no longer exists." };
+
+  const { data: images, error: imagesError } = await session.supabase
+    .from("project_media")
+    .select("id, media_asset_id, display_order")
+    .eq("project_id", project.id)
+    .order("display_order", { ascending: true });
+  if (imagesError) {
+    return {
+      success: false,
+      error: databaseErrorMessage(imagesError, "load project image order"),
+    };
+  }
+
+  const currentIndex = (images ?? []).findIndex(
+    ({ media_asset_id }) => media_asset_id === parsedMediaAssetId.data
+  );
+  if (currentIndex < 0) {
+    return { success: false, error: "That image is not attached to this project." };
+  }
+  const neighborIndex =
+    currentIndex + (parsedDirection.data === "up" ? -1 : 1);
+  const current = images?.[currentIndex];
+  if (!current) {
+    return { success: false, error: "That image is not attached to this project." };
+  }
+  const neighbor = images?.[neighborIndex];
+  if (!neighbor) return { success: true, data: undefined };
+
+  const temporary = Math.min(current.display_order, neighbor.display_order) - 1;
+  const first = await session.supabase
+    .from("project_media")
+    .update({ display_order: temporary })
+    .eq("id", current.id);
+  if (first.error) {
+    return {
+      success: false,
+      error: databaseErrorMessage(first.error, "reorder project images"),
+    };
+  }
+
+  const second = await session.supabase
+    .from("project_media")
+    .update({ display_order: current.display_order })
+    .eq("id", neighbor.id);
+  if (second.error) {
+    const rollback = await session.supabase
+      .from("project_media")
+      .update({ display_order: current.display_order })
+      .eq("id", current.id);
+    return {
+      success: false,
+      error: rollback.error
+        ? "Image order could not be saved or restored. Review the project before retrying."
+        : databaseErrorMessage(second.error, "reorder project images"),
+    };
+  }
+
+  const third = await session.supabase
+    .from("project_media")
+    .update({ display_order: neighbor.display_order })
+    .eq("id", current.id);
+  if (third.error) {
+    const neighborRollback = await session.supabase
+      .from("project_media")
+      .update({ display_order: neighbor.display_order })
+      .eq("id", neighbor.id);
+    const currentRollback = await session.supabase
+      .from("project_media")
+      .update({ display_order: current.display_order })
+      .eq("id", current.id);
+    return {
+      success: false,
+      error:
+        neighborRollback.error || currentRollback.error
+          ? "Image order could not be completed or restored. Review the project before retrying."
+          : "Image order could not be completed. The original order was restored.",
+    };
+  }
+
+  const auditError = await writeAudit(session, {
+    action: "reorder_project_media",
+    entityId: project.id,
+    summary: "Reordered project images.",
+    diff: {
+      mediaAssetId: parsedMediaAssetId.data,
+      previousOrder: current.display_order,
+      newOrder: neighbor.display_order,
+    },
+  });
+  revalidateProjectViews(project.slug);
+  return {
+    success: true,
+    data: undefined,
+    ...(auditError ? { warning: auditError } : {}),
+  };
 }
 
 export async function deleteProject(
@@ -777,8 +970,11 @@ export async function deleteProject(
     summary: `Deleted project "${project.title}".`,
   });
   revalidateProjectViews(project.slug);
-  if (auditError) return { success: false, error: auditError };
-  return { success: true, data: undefined };
+  return {
+    success: true,
+    data: undefined,
+    ...(auditError ? { warning: auditError } : {}),
+  };
 }
 
 export async function removeProjectMedia(
@@ -805,29 +1001,39 @@ export async function removeProjectMedia(
   }
   if (!project) return { success: false, error: "The project no longer exists." };
 
-  const { error: linkDeleteError } = await session.supabase
+  const { data: link, error: linkError } = await session.supabase
     .from("project_media")
-    .delete()
+    .select("id")
     .eq("project_id", project.id)
-    .eq("media_asset_id", parsedMediaAssetId.data);
-  if (linkDeleteError) {
+    .eq("media_asset_id", parsedMediaAssetId.data)
+    .maybeSingle();
+  if (linkError) {
     return {
       success: false,
-      error: databaseErrorMessage(linkDeleteError, "remove the project image"),
+      error: databaseErrorMessage(linkError, "load the project image"),
     };
   }
+  if (!link) return { success: false, error: "That image is not attached to this project." };
 
   if (project.cover_media_id === parsedMediaAssetId.data) {
-    const { data: nextCover } = await session.supabase
+    const { data: nextCover, error: nextCoverError } = await session.supabase
       .from("project_media")
       .select("media_asset_id")
       .eq("project_id", project.id)
+      .neq("media_asset_id", parsedMediaAssetId.data)
       .order("display_order", { ascending: true })
       .limit(1)
       .maybeSingle();
+    if (nextCoverError) {
+      return {
+        success: false,
+        error: databaseErrorMessage(nextCoverError, "load the next cover image"),
+      };
+    }
+    const nextCoverId = nextCover?.media_asset_id ?? null;
     const { error: updateCoverError } = await session.supabase
       .from("projects")
-      .update({ cover_media_id: nextCover?.media_asset_id ?? null })
+      .update({ cover_media_id: nextCoverId })
       .eq("id", project.id);
     if (updateCoverError) {
       return {
@@ -835,6 +1041,29 @@ export async function removeProjectMedia(
         error: databaseErrorMessage(updateCoverError, "update the project cover"),
       };
     }
+  }
+
+  const { error: linkDeleteError } = await session.supabase
+    .from("project_media")
+    .delete()
+    .eq("id", link.id);
+  if (linkDeleteError) {
+    if (project.cover_media_id === parsedMediaAssetId.data) {
+      const { error: rollbackError } = await session.supabase
+        .from("projects")
+        .update({ cover_media_id: project.cover_media_id })
+        .eq("id", project.id);
+      return {
+        success: false,
+        error: rollbackError
+          ? "The image could not be removed and its cover selection could not be restored. Refresh and check the project."
+          : databaseErrorMessage(linkDeleteError, "remove the project image"),
+      };
+    }
+    return {
+      success: false,
+      error: databaseErrorMessage(linkDeleteError, "remove the project image"),
+    };
   }
 
   const [
@@ -899,8 +1128,11 @@ export async function removeProjectMedia(
     diff: { mediaAssetId: parsedMediaAssetId.data },
   });
   revalidateProjectViews(project.slug);
-  if (auditError) return { success: false, error: auditError };
-  return { success: true, data: undefined };
+  return {
+    success: true,
+    data: undefined,
+    ...(auditError ? { warning: auditError } : {}),
+  };
 }
 
 export async function setProjectCover(
@@ -960,6 +1192,9 @@ export async function setProjectCover(
     diff: { mediaAssetId: parsedMediaAssetId.data },
   });
   revalidateProjectViews(project.slug);
-  if (auditError) return { success: false, error: auditError };
-  return { success: true, data: undefined };
+  return {
+    success: true,
+    data: undefined,
+    ...(auditError ? { warning: auditError } : {}),
+  };
 }

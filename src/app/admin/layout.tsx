@@ -1,8 +1,14 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/auth/require-admin";
-import { signOutAdmin } from "@/app/admin/login/actions";
+import { signOutAdmin } from "@/app/(auth)/admin/login/actions";
 import { Button } from "@/components/ui/button";
+
+export const metadata: Metadata = {
+  title: "Admin | PersonalOS",
+  robots: { index: false, follow: false },
+};
 
 async function AdminGuard({ children }: { children: React.ReactNode }) {
   const { admin } = await requireAdmin();
@@ -10,12 +16,15 @@ async function AdminGuard({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="border-b border-border bg-card">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3">
-          <div className="flex items-center gap-4">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 flex-wrap items-center gap-3 sm:gap-4">
             <Link href="/admin" className="text-sm font-semibold tracking-tight">
               PersonalOS Admin
             </Link>
-            <nav className="flex items-center gap-3 text-sm text-muted-foreground">
+            <nav aria-label="Admin navigation" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+              <Link href="/admin/projects" className="hover:text-foreground">
+                Projects
+              </Link>
               <Link href="/preview" className="hover:text-foreground">
                 Preview
               </Link>
