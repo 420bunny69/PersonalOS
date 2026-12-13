@@ -1,21 +1,26 @@
 import { requireAdmin } from "@/lib/auth/require-admin";
 import { createClient } from "@/lib/supabase/server";
+import { getProfilePreview } from "@/lib/db/admin-content";
 import Link from "next/link";
 
 export default async function PreviewPage() {
   await requireAdmin();
   const supabase = await createClient();
-  const [{ data: sections, error: sectionsError }, { data: projects, error: projectsError }] =
-    await Promise.all([
-      supabase
-        .from("site_sections")
-        .select("*")
-        .order("display_order", { ascending: true }),
-      supabase
-        .from("projects")
-        .select("id, slug, title, summary, status, display_order")
-        .order("display_order", { ascending: true }),
-    ]);
+  const [
+    { data: sections, error: sectionsError },
+    { data: projects, error: projectsError },
+    profilePreview,
+  ] = await Promise.all([
+    supabase
+      .from("site_sections")
+      .select("*")
+      .order("display_order", { ascending: true }),
+    supabase
+      .from("projects")
+      .select("id, slug, title, summary, status, display_order")
+      .order("display_order", { ascending: true }),
+    getProfilePreview(),
+  ]);
 
   if (sectionsError || projectsError) {
     console.error("[preview] Could not load draft configuration", {
@@ -37,6 +42,56 @@ export default async function PreviewPage() {
           not change what public visitors can see.
         </p>
       </div>
+
+      <section className="space-y-4">
+        <div>
+          <h2 className="text-xl font-semibold">Profile</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Draft values are isolated until the profile is published.
+          </p>
+        </div>
+        {profilePreview.draft ? (
+          <article className="rounded-2xl border border-border bg-card p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-semibold">
+                  {profilePreview.draft.full_name}
+                </h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {profilePreview.draft.headline}
+                </p>
+              </div>
+              <span className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                Draft
+              </span>
+            </div>
+            <p className="mt-4 whitespace-pre-wrap text-sm leading-6">
+              {profilePreview.draft.short_bio}
+            </p>
+            {profilePreview.draft.about_markdown && (
+              <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+                {profilePreview.draft.about_markdown}
+              </p>
+            )}
+            <p className="mt-4 text-xs text-muted-foreground">
+              Published version:{" "}
+              {profilePreview.published
+                ? `${profilePreview.published.full_name} — ${profilePreview.published.headline}`
+                : "not published"}
+            </p>
+            <Link
+              className="mt-4 inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline"
+              href="/admin/profile"
+            >
+              Edit draft profile
+            </Link>
+          </article>
+        ) : (
+          <p className="rounded-2xl border border-dashed border-border p-6 text-sm text-muted-foreground">
+            No draft profile exists.
+          </p>
+        )}
+      </section>
 
       <section className="space-y-4">
         <div>

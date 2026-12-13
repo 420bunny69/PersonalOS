@@ -47,9 +47,10 @@ d:\PersonalOS\
 │   │   ├── admin/                  # Private CMS routes (auth + admins table required)
 │   │   │   ├── layout.tsx          # Admin shell + requireAdmin() guard
 │   │   │   ├── page.tsx            # Dashboard overview
-│   │   │   ├── profile/page.tsx    # Profile & social links editor
+│   │   │   ├── profile/            # Draft profile editor + publish_profile action
 │   │   │   ├── projects/           # Project CRUD, media ordering, publish actions
-│   │   │   ├── skills/page.tsx     # Skill categories & skills CRUD
+│   │   │   ├── skills/             # Skill category and skill CRUD + ordering
+│   │   │   ├── social-links/       # Social link CRUD + ordering
 │   │   │   ├── experience/page.tsx # Education, experience, achievements, exploring
 │   │   │   ├── sections/page.tsx   # Phase 5: section order, visibility, config
 │   │   │   ├── appearance/page.tsx # Phase 6: theme & site settings
@@ -82,6 +83,7 @@ d:\PersonalOS\
 │   │   ├── db/                     # Single data layer (all queries & mutations live here)
 │   │   │   ├── portfolio.ts        # Aggregated read queries for public & preview
 │   │   │   ├── admin-projects.ts   # Authenticated admin project and image queries
+│   │   │   ├── admin-content.ts    # Authenticated skills, social links, and profile queries
 │   │   │   ├── sections.ts         # Section config queries & publish RPCs
 │   │   │   └── ...                 # Domain modules per entity
 │   │   ├── sections/
@@ -150,6 +152,7 @@ PersonalOS separates **content collections** from **configuration/layout singlet
    - Calls `await requireAdminAction()` (verifies `auth.getUser()` AND row in `admins`).
    - Re-validates input with Zod on the server.
    - For content collections: new items are created as `status = 'draft'`. Edits to already-published rows go live on save and immediately call `revalidateTag('portfolio:published')` (plus entity tags); unpublishing a row also triggers cache revalidation.
+   - For the profile singleton: updates only the `stage = 'draft'` row; profile publishing calls the existing `publish_profile()` RPC to copy draft values to the published row.
    - For configuration/layout singletons: writes to `stage = 'draft'` via `createServerClient()` (RLS enforces `is_admin()`).
    - Writes an entry to `admin_audit_logs` for significant actions (publish, unpublish, delete, settings change).
    - Project images are first uploaded to `portfolio-private`; publishing copies them to `portfolio-public` and updates the asset metadata before removing the private copy.

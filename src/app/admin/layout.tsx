@@ -25,6 +25,15 @@ async function AdminGuard({ children }: { children: React.ReactNode }) {
               <Link href="/admin/projects" className="hover:text-foreground">
                 Projects
               </Link>
+              <Link href="/admin/skills" className="hover:text-foreground">
+                Skills
+              </Link>
+              <Link href="/admin/social-links" className="hover:text-foreground">
+                Social links
+              </Link>
+              <Link href="/admin/profile" className="hover:text-foreground">
+                Profile
+              </Link>
               <Link href="/preview" className="hover:text-foreground">
                 Preview
               </Link>
