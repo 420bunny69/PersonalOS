@@ -56,7 +56,7 @@ export default async function ProjectPreviewPage({
               className="overflow-hidden rounded-2xl border border-border bg-card"
               key={image.id}
             >
-              <div className="relative aspect-[16/10] bg-muted">
+              <div className="relative aspect-16/10 bg-muted">
                 <Image
                   alt={image.altText || image.fileName}
                   className="object-cover"

@@ -123,7 +123,7 @@ export default async function PreviewPage() {
                     {section.is_enabled ? "Visible" : "Hidden"}
                   </span>
                 </div>
-                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words p-4 text-xs leading-5 text-muted-foreground">
+                <pre className="max-h-80 overflow-auto whitespace-pre-wrap wrap-break-word p-4 text-xs leading-5 text-muted-foreground">
                   {JSON.stringify(section.config, null, 2)}
                 </pre>
               </li>
