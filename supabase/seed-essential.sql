@@ -100,7 +100,7 @@ VALUES
   ('education', 'draft', 'Education', NULL, 5, true, '{}'::jsonb),
   ('experience', 'draft', 'Experience', NULL, 6, true, '{}'::jsonb),
   ('achievements', 'draft', 'Achievements', NULL, 7, true, '{}'::jsonb),
-  ('exploring', 'draft', 'Currently Exploring', NULL, 8, true, '{}'::jsonb),
+  ('currently_exploring', 'draft', 'Currently Exploring', NULL, 8, true, '{}'::jsonb),
   ('contact', 'draft', 'Contact', NULL, 9, true, '{"showSocialLinks":true}'::jsonb),
   ('hero', 'published', 'Introduction', NULL, 1, true, '{"showAvatar":true,"showAvailability":true}'::jsonb),
   ('about', 'published', 'About Me', NULL, 2, true, '{"showInterests":true,"showLearningGoals":true}'::jsonb),

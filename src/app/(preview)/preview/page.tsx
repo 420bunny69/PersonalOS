@@ -14,6 +14,7 @@ export default async function PreviewPage() {
     supabase
       .from("site_sections")
       .select("*")
+      .eq("stage", "draft")
       .order("display_order", { ascending: true }),
     supabase
       .from("projects")
@@ -97,10 +98,28 @@ export default async function PreviewPage() {
         <div>
           <h2 className="text-xl font-semibold">Homepage sections</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Database visibility and order settings, including each section&apos;s
-            draft content.
+            Draft titles, descriptions, visibility, order, and configuration.
           </p>
         </div>
+        <nav aria-label="Draft section preview navigation">
+          <ul className="flex flex-wrap gap-3 text-sm">
+            {(sections ?? [])
+              .filter(
+                (section) =>
+                  section.is_enabled && section.section_key !== "hero"
+              )
+              .map((section) => (
+                <li key={section.id}>
+                  <a
+                    className="text-primary underline-offset-4 hover:underline"
+                    href={`#${encodeURIComponent(section.section_key)}`}
+                  >
+                    {section.title}
+                  </a>
+                </li>
+              ))}
+          </ul>
+        </nav>
         {(sections ?? []).length === 0 ? (
           <p className="rounded-2xl border border-dashed border-border p-6 text-sm text-muted-foreground">
             There are no section records to preview.
@@ -110,6 +129,7 @@ export default async function PreviewPage() {
             {sections?.map((section) => (
               <li
                 className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card"
+                id={section.section_key}
                 key={section.id}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
@@ -123,6 +143,9 @@ export default async function PreviewPage() {
                     {section.is_enabled ? "Visible" : "Hidden"}
                   </span>
                 </div>
+                <p className="px-4 pt-4 text-sm text-muted-foreground">
+                  {section.description || "No description."}
+                </p>
                 <pre className="max-h-80 overflow-auto whitespace-pre-wrap wrap-break-word p-4 text-xs leading-5 text-muted-foreground">
                   {JSON.stringify(section.config, null, 2)}
                 </pre>
