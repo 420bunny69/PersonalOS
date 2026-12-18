@@ -1,6 +1,7 @@
 import { requireAdmin } from "@/lib/auth/require-admin";
 import { createClient } from "@/lib/supabase/server";
 import { getProfilePreview } from "@/lib/db/admin-content";
+import { getThemeStyle } from "@/lib/sections/theme";
 import Link from "next/link";
 
 export default async function PreviewPage() {
@@ -9,6 +10,8 @@ export default async function PreviewPage() {
   const [
     { data: sections, error: sectionsError },
     { data: projects, error: projectsError },
+    { data: theme, error: themeError },
+    { data: settings, error: settingsError },
     profilePreview,
   ] = await Promise.all([
     supabase
@@ -20,27 +23,49 @@ export default async function PreviewPage() {
       .from("projects")
       .select("id, slug, title, summary, status, display_order")
       .order("display_order", { ascending: true }),
+    supabase
+      .from("themes")
+      .select("*")
+      .eq("slug", "default")
+      .eq("stage", "draft")
+      .maybeSingle(),
+    supabase
+      .from("site_settings")
+      .select("*")
+      .eq("stage", "draft")
+      .maybeSingle(),
     getProfilePreview(),
   ]);
 
-  if (sectionsError || projectsError) {
+  if (sectionsError || projectsError || themeError || settingsError) {
     console.error("[preview] Could not load draft configuration", {
       sectionsCode: sectionsError?.code,
       projectsCode: projectsError?.code,
+      themeCode: themeError?.code,
+      settingsCode: settingsError?.code,
     });
     throw new Error("Preview content could not be loaded. Refresh and try again.");
   }
 
+  const themeMode =
+    theme?.default_mode === "light" || theme?.default_mode === "dark"
+      ? theme.default_mode
+      : "system";
+
   return (
-    <main className="mx-auto max-w-6xl space-y-10 px-4 py-10 sm:px-6 sm:py-12">
+    <main
+      className={`portfolio-theme ${themeMode === "dark" ? "dark " : ""}mx-auto min-h-screen max-w-6xl space-y-10 bg-background px-4 py-10 text-foreground sm:px-6 sm:py-12`}
+      data-theme-mode={themeMode}
+      style={getThemeStyle(theme)}
+    >
       <div>
         <p className="text-sm font-medium text-primary">Private view</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight">
-          Draft preview
+          {settings?.site_title || "Draft preview"}
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-          This admin-only view includes draft records and configuration. It does
-          not change what public visitors can see.
+          {settings?.site_description ||
+            "This admin-only view includes draft records and configuration. It does not change what public visitors can see."}
         </p>
       </div>
 

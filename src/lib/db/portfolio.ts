@@ -95,6 +95,59 @@ export const getPublishedSiteSettings = cache(async () => {
   return data;
 });
 
+export const getPublishedSiteMetadataImages = cache(async () => {
+  const settings = await getPublishedSiteSettings();
+  const ids = [
+    settings?.favicon_media_id,
+    settings?.og_image_media_id,
+  ].filter((id): id is string => Boolean(id));
+  if (ids.length === 0) {
+    return { faviconUrl: null, socialImageUrl: null };
+  }
+
+  const client = createPublicClient();
+  const { data, error } = await client
+    .from("media_assets")
+    .select("id, storage_bucket, storage_path")
+    .in("id", ids)
+    .eq("is_public", true)
+    .eq("storage_bucket", "portfolio-public")
+    .like("mime_type", "image/%")
+    .neq("mime_type", "image/svg+xml");
+  requireQuerySuccess("site metadata images", error);
+
+  const urls = new Map(
+    (data ?? []).map((asset) => [
+      asset.id,
+      client.storage
+        .from(asset.storage_bucket)
+        .getPublicUrl(asset.storage_path).data.publicUrl,
+    ])
+  );
+  return {
+    faviconUrl: settings?.favicon_media_id
+      ? (urls.get(settings.favicon_media_id) ?? null)
+      : null,
+    socialImageUrl: settings?.og_image_media_id
+      ? (urls.get(settings.og_image_media_id) ?? null)
+      : null,
+  };
+});
+
+export const getPublishedTheme = cache(async () => {
+  await connection();
+  const client = createPublicClient();
+  const settings = await getPublishedSiteSettings();
+  const { data, error } = await client
+    .from("themes")
+    .select("*")
+    .eq("stage", "published")
+    .eq("slug", settings?.active_theme_slug ?? "default")
+    .maybeSingle();
+  requireQuerySuccess("active theme", error);
+  return data;
+});
+
 export const getPublishedPortfolio = cache(
   async (): Promise<PortfolioData> => {
     await connection();

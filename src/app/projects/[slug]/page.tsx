@@ -3,8 +3,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { Suspense, type ReactNode } from "react";
-import { getPublishedProject } from "@/lib/db/portfolio";
+import {
+  getPublishedProject,
+  getPublishedSiteMetadataImages,
+  getPublishedSiteSettings,
+  getPublishedTheme,
+} from "@/lib/db/portfolio";
 import { safeExternalUrl } from "@/lib/security/external-url";
+import { getThemeStyle } from "@/lib/sections/theme";
 
 type ProjectPageProps = { params: Promise<{ slug: string }> };
 
@@ -12,7 +18,11 @@ export async function generateMetadata({
   params,
 }: ProjectPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const detail = await getPublishedProject(slug);
+  const [detail, settings, images] = await Promise.all([
+    getPublishedProject(slug),
+    getPublishedSiteSettings(),
+    getPublishedSiteMetadataImages(),
+  ]);
   if (!detail) {
     return {
       title: "Project not found",
@@ -20,14 +30,37 @@ export async function generateMetadata({
     };
   }
 
+  const seo =
+    typeof settings?.seo_metadata === "object" &&
+    settings.seo_metadata !== null &&
+    !Array.isArray(settings.seo_metadata)
+      ? settings.seo_metadata
+      : {};
+  const keywords = Array.isArray(seo.keywords)
+    ? seo.keywords.filter(
+        (keyword): keyword is string => typeof keyword === "string"
+      )
+    : undefined;
+  const socialImage = detail.cover?.publicUrl ?? images.socialImageUrl;
+  const socialImages = socialImage ? [socialImage] : undefined;
+
   return {
     title: detail.project.title,
     description: detail.project.summary,
+    ...(keywords ? { keywords } : {}),
+    ...(images.faviconUrl ? { icons: { icon: images.faviconUrl } } : {}),
+    robots: { index: seo.no_index !== true, follow: true },
     openGraph: {
       title: detail.project.title,
       description: detail.project.summary,
       type: "article",
-      images: detail.cover ? [detail.cover.publicUrl] : undefined,
+      ...(socialImages ? { images: socialImages } : {}),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: detail.project.title,
+      description: detail.project.summary,
+      ...(socialImages ? { images: socialImages } : {}),
     },
   };
 }
@@ -69,16 +102,27 @@ function ProjectSection({
 
 async function PublishedProject({ params }: ProjectPageProps) {
   const { slug } = await params;
-  const detail = await getPublishedProject(slug);
+  const [detail, theme] = await Promise.all([
+    getPublishedProject(slug),
+    getPublishedTheme(),
+  ]);
   if (!detail) notFound();
 
   const { project } = detail;
+  const themeMode =
+    theme?.default_mode === "light" || theme?.default_mode === "dark"
+      ? theme.default_mode
+      : "system";
   const githubUrl = safeExternalUrl(project.github_url);
   const liveUrl = safeExternalUrl(project.live_url);
   const gallery = detail.gallery.filter((item) => item.media);
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    <main
+      className={`portfolio-theme ${themeMode === "dark" ? "dark " : ""}min-h-screen bg-background text-foreground`}
+      data-theme-mode={themeMode}
+      style={getThemeStyle(theme)}
+    >
       <div className="mx-auto w-full max-w-5xl px-5 pb-16 pt-8 sm:px-8 lg:pb-24 lg:pt-12">
         <Link
           className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground transition hover:text-foreground"
